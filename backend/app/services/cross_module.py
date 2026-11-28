@@ -276,6 +276,51 @@ def voyage_complete_triggers_manifest(voyage_id: str | int) -> bool:
     return ok
 
 
+def dispatch_signoff_without_handover(crew_name: str) -> list[dict[str, Any]]:
+    """船员已签收但替班交接尚未消费回执的调度指令。
+
+    排班安排替班时必须先完成这些指令的交接回执，否则替班无法确认
+    待续办指令归属，原签收与替班权限会产生冲突。
+    """
+    from app.services.dispatch_receipt import RECEIPT_TABLE
+
+    pending: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for receipt in store.rows(RECEIPT_TABLE):
+        if receipt.get("status") == "已作废":
+            continue
+        if str(receipt.get("原签收船员", "")) != crew_name:
+            continue
+        if receipt.get("status") == "待交接":
+            note_id = int(receipt.get("指令编号", 0))
+            if note_id not in seen:
+                seen.add(note_id)
+                note = require_entity("dispatch_note", note_id)
+                if note is not None:
+                    pending.append(note)
+    return pending
+
+
+def active_dispatch_receipt(note_id: str | int) -> dict[str, Any] | None:
+    """读取一条指令当前有效的交接回执（同一指令至多一份）。"""
+    from app.services.dispatch_receipt import DispatchReceiptService
+
+    try:
+        target_id = int(note_id)
+    except (ValueError, TypeError):
+        return None
+    return DispatchReceiptService().active_receipt(target_id)
+
+
+def current_dispatch_handler(note_id: str | int) -> str:
+    """依据有效回执返回指令当前办理船员；无有效回执时回落到登记的接收船员。"""
+    receipt = active_dispatch_receipt(note_id)
+    if receipt is not None:
+        return str(receipt.get("当前办理船员", ""))
+    note = require_entity("dispatch_note", note_id)
+    return str(note.get("接收船员", "")) if note is not None else ""
+
+
 def concurrent_voyage_modification_check(
     voyage_id: str | int,
     expected_status: str,

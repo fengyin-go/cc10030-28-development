@@ -1,6 +1,13 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  DispatchReceipt,
+  DispatchSignoffView,
+  EntryRow,
+  OverviewResult,
+  PageResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -59,3 +66,63 @@ export async function loadOverview(): Promise<OverviewResult> {
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
 }
+
+// ---- 调度指令交接回执 ----
+
+export async function fetchSignoffView(noteId: number): Promise<{
+  ok: boolean
+  message: string
+  view: DispatchSignoffView | null
+}> {
+  const response = await request(`/api/dispatch_note/${noteId}/signoff`)
+  if (!response.ok) throw new Error('签收回查读取失败')
+  return await response.json()
+}
+
+export async function saveSignoff(
+  noteId: number,
+  crewName: string,
+  credential: string,
+): Promise<ActionResult & { entry: DispatchReceipt | null }> {
+  const response = await request(`/api/dispatch_note/${noteId}/signoff`, {
+    method: 'POST',
+    body: JSON.stringify({ crewName: crewName, credential }),
+  })
+  return await response.json()
+}
+
+export async function saveHandover(
+  noteId: number,
+  shiftId: number,
+  successor: string,
+): Promise<ActionResult & { entry: DispatchReceipt | null }> {
+  const response = await request(`/api/dispatch_note/${noteId}/handover`, {
+    method: 'POST',
+    body: JSON.stringify({ shiftId, successor }),
+  })
+  return await response.json()
+}
+
+export async function confirmExecution(
+  noteId: number,
+  crewName: string,
+  result: string,
+  credential: string,
+): Promise<ActionResult & { entry: DispatchReceipt | null }> {
+  const response = await request(`/api/dispatch_note/${noteId}/confirm-execution`, {
+    method: 'POST',
+    body: JSON.stringify({ crewName: crewName, result, credential }),
+  })
+  return await response.json()
+}
+
+/** 生成前端幂等凭据：响应中断后用同一凭据重试，后端只落一份回执。 */
+export function newClientCredential(prefix: string, noteId: number): string {
+  const rand =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID().replace(/-/g, '').slice(0, 12)
+      : Math.random().toString(16).slice(2, 14)
+  return `${prefix}-${noteId}-${rand}`
+}
+
+export type { DispatchReceipt, EntryRow }

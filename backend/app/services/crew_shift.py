@@ -1,4 +1,4 @@
-"""船员排班领域服务：跨模块业务链路（航次→船员、证书→排班）校验。"""
+"""船员排班领域服务：跨模块业务链路（航次→船员、证书→排班、替班→指令交接回执）校验。"""
 from __future__ import annotations
 
 from typing import Any
@@ -7,6 +7,7 @@ from app.services.base import BaseModuleService
 from app.services.cross_module import (
     check_crew_shift_overlap,
     crew_cert_valid_for_shift,
+    dispatch_signoff_without_handover,
     voyage_not_completed,
 )
 
@@ -51,3 +52,20 @@ class CrewShiftService(BaseModuleService):
         if entry is None:
             return None, missing
         return entry, []
+
+    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+        # 替班交接必须消费指令交接回执：船员名下有待交接回执的指令时，
+        # 不允许直接安排替班，须先在调度指令模块完成交接、确认归属。
+        if action == "安排替班":
+            shift = self.get_entry(entry_id)
+            if shift is None:
+                return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+            crew_name = str(shift.get("船员姓名", ""))
+            pending = dispatch_signoff_without_handover(crew_name)
+            if pending:
+                ids = "、".join(str(row.get("id")) for row in pending)
+                return None, (
+                    f"安排替班失败：船员「{crew_name}」仍有指令 {ids} 的交接回执"
+                    "处于待交接，请先完成替班交接消费回执，确认待续办指令归属"
+                )
+        return super().run_action(entry_id, action)
